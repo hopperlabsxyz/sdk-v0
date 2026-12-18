@@ -8,6 +8,7 @@ export const addresses = {
   [ChainId.EthMainnet]: {
     beaconProxyFactory: "0x09C8803f7Dc251f9FaAE5f56E3B91f8A6d0b70ee",
     feeRegistry: "0x6dA4D1859bA1d02D095D2246142CdAd52233e27C",
+    "v1_0_0": "0x83224AC4A2D9C1919E9A938BEc960Db51E2C8014",
     "v0_6_0": "0x6C77c47FB8168E22976C3B0338CB1769c952249f",
     "v0_5_0": "0xe50554ec802375c9c3f9c087a8a7bb8c26d3dedf",
     wrappedNative: "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2",
@@ -17,6 +18,7 @@ export const addresses = {
   [ChainId.ArbitrumMainnet]: {
     beaconProxyFactory: "0x58a7729125acA9e5E9C687018E66bfDd5b2D4490",
     feeRegistry: "0x6dA4D1859bA1d02D095D2246142CdAd52233e27C",
+    "v1_0_0": "0x83224AC4A2D9C1919E9A938BEc960Db51E2C8014",
     "v0_6_0": "0x3f5A9e1D82c595d14bA93c97eB8a77928cFdee70",
     "v0_5_0": "0xE50554ec802375C9c3F9c087a8a7bb8C26d3DEDf",
     wrappedNative: "0x82aF49447D8a07e3bd95BD0d56f35241523fBab1",
@@ -33,6 +35,7 @@ export const addresses = {
   [ChainId.BaseMainnet]: {
     beaconProxyFactory: "0xC953Fd298FdfA8Ed0D38ee73772D3e21Bf19c61b",
     feeRegistry: "0x6dA4D1859bA1d02D095D2246142CdAd52233e27C",
+    "v1_0_0": "0x83224AC4A2D9C1919E9A938BEc960Db51E2C8014",
     "v0_6_0": "0xd04DeaBa7fD06634764CbFfe140011C69063aC77",
     "v0_5_0": "0xE50554ec802375C9c3F9c087a8a7bb8C26d3DEDf",
     wrappedNative: "0x4200000000000000000000000000000000000006",
@@ -63,7 +66,7 @@ export const addresses = {
     "v0_5_0": "0xE50554ec802375C9c3F9c087a8a7bb8C26d3DEDf",
     wrappedNative: "0x039e2fB66102314Ce7b64Ce5Ce3E5183bc94aD38",
     optinFactory: "0x6FC0F2320483fa03FBFdF626DDbAE2CC4B112b51",
-    isOptinFactoryV3: false,
+    isOptinFactoryV3: true,
   },
   [ChainId.MantleMainnet]: {
     beaconProxyFactory: "0x57D969B556C6AebB3Ac8f54c98CF3a3f921d5659",
@@ -81,16 +84,17 @@ export const addresses = {
     "v0_5_0": "0x1D42DbDde553F4099691A25F712bbd8f2686E355",
     wrappedNative: "0x4200000000000000000000000000000000000006",
     optinFactory: "0xC094C224ce0406BC338E00837B96aD2e265F7287",
-    isOptinFactoryV3: false,
+    isOptinFactoryV3: true,
   },
   [ChainId.AvalancheMainnet]: {
     beaconProxyFactory: "0x5e231c6d030a5c0f51fa7d0f891d3f50a928c685",
     feeRegistry: "0xD7F69ba99c6981Eab5579Aa16871Ae94c509d578",
+    "v1_0_0": "0x83224AC4A2D9C1919E9A938BEc960Db51E2C8014",
     "v0_6_0": "0x41669dB18dD923f726572cCFd4B1929e203fCC9d",
     "v0_5_0": "0x33F65C8D025b5418C7f8dd248C2Ec1d31881D465",
     wrappedNative: "0xB31f66AA3C1e785363F0875A1B74E27b85FD66c7",
     optinFactory: "0xC094C224ce0406BC338E00837B96aD2e265F7287",
-    isOptinFactoryV3: true,
+    isOptinFactoryV3: false,
   },
   [ChainId.TacMainnet]: {
     beaconProxyFactory: "0x3e39E287B4c94aC18831A63E5a6183Aa42cd85c3",
@@ -110,14 +114,16 @@ export const addresses = {
   },
   [ChainId.BscMainnet]: {
     feeRegistry: "0x9c275714Fb882988FbbFfdc39a162E0cc9feA64c",
+    "v1_0_0": "0x83224AC4A2D9C1919E9A938BEc960Db51E2C8014",
     "v0_6_0": "0x0000000000000000000000000000000000000000",
     "v0_5_0": "0x7175E7E5C246e2E5c8C54Ede2ee0180e39fcA879",
     wrappedNative: "0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c",
     optinFactory: "0x3f680aB9E51EEED9381dE5275f4995611Ff884d5",
-    isOptinFactoryV3: false,
+    isOptinFactoryV3: true,
   },
   [ChainId.HyperEVMMainnet]: {
     feeRegistry: "0xd70937AA2B73A8a2100932c4f5a8D32c9bE8b80f",
+    "v1_0_0": "0x83224AC4A2D9C1919E9A938BEc960Db51E2C8014",
     "v0_6_0": "0x23f4966ab6418cd54c95ec807a842a5f1ed9ef03",
     "v0_5_0": "0xC1D5F01A6491b97B94F3670Aed4BEcB897293CF8",
     wrappedNative: "0x5555555555555555555555555555555555555555",
@@ -131,14 +137,14 @@ export const addresses = {
     "v0_5_0": "0xA3C233C61436008e05EDdE6adb3f81a410fa80C2",
     wrappedNative: "0xe5D7C2a44FfDDf6b295A15c148167daaAf5Cf34f",
     optinFactory: "0x8D6f5479B14348186faE9BC7E636e947c260f9B1",
-    isOptinFactoryV3: false,
+    isOptinFactoryV3: true,
   },
   [ChainId.PlasmaMainnet]: {
     feeRegistry: "0xfd9fa4986C6cB8cbce6b632DD7c587EBCcaEDb7A",
     "v0_5_0": "0xa61FAEB94249F08e05e7eD7502D6Ec86297Bc9e4",
     wrappedNative: "0x6100E367285b01F48D07953803A2d8dCA5D19873",
     optinFactory: "0xF838E8Bd649fc6fBC48D44E9D87273c0519C45c9",
-    isOptinFactoryV3: false,
+    isOptinFactoryV3: true,
   },
   [ChainId.PolygonMainnet]: {
     feeRegistry: "0x744F9cA26CD9F6Be5cf79A00b1Ad457145D9F691",
@@ -146,7 +152,7 @@ export const addresses = {
     "v0_5_0": "0x50f30E712D535b796C8543012D0C05218b89c7d5",
     wrappedNative: "0x0d500B1d8E8eF31E21C99d1Db9A6444d3ADf1270",
     optinFactory: "0x0C0E287f6e4de685f4b44A5282A3ad4A29D05a91",
-    isOptinFactoryV3: false,
+    isOptinFactoryV3: true,
   },
   [ChainId.SeiMainnet]: {
     feeRegistry: "0xDd954bE514726Ed0C7156fe4aE06C539f7AE6C1c",
@@ -168,15 +174,16 @@ export const addresses = {
     "v0_5_0": "0xBB2dcC67A94946400a605F2a97933471bE8BC538",
     wrappedNative: "0x4200000000000000000000000000000000000006",
     optinFactory: "0xA8E0684887b9475f8942DF6a89bEBa5B25219632",
-    isOptinFactoryV3: false,
+    isOptinFactoryV3: true,
   },
   [ChainId.HemiMainnet]: {
     feeRegistry: "0x35723a53cCB5AdecFBcf50Cd1b190e15D896c389",
     "v0_5_0": "0xE35901b2a7D8d38A0E49D9BC9dE7F4f9dF31Cc6d",
+    "v1_0_0": "0x83224AC4A2D9C1919E9A938BEc960Db51E2C8014",
     "v0_6_0": "0x0000000000000000000000000000000000000000",
     wrappedNative: "0x4200000000000000000000000000000000000006",
     optinFactory: "0xB457e9C025A8Af99E32b03668e34f80D20A71d2C",
-    isOptinFactoryV3: false,
+    isOptinFactoryV3: true,
   },
   [ChainId.RaylsMainnet]: {
     feeRegistry: "0x70cfb8860933C7aB2e3C92c942f403AF0941F96B",
@@ -201,6 +208,7 @@ export const addresses = {
   },
   [ChainId.ArcMainnet]: {
     feeRegistry: "0xAAcb8fF09bF4cF3897F13e4b33d12001fb70579A",
+    "v1_0_0": "0x83224AC4A2D9C1919E9A938BEc960Db51E2C8014",
     "v0_6_0": "0xfa74576133e64c84E24F3a8205c9C69a02053e1C",
     // Arc has no wrapped native: USDC is the gas token, so the factory stores the zero address.
     wrappedNative: "0x0000000000000000000000000000000000000000",

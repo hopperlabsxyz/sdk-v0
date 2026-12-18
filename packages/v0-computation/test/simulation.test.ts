@@ -1,9 +1,14 @@
 import { expect, test } from "vitest";
-import { FeesExceedTotalAssetsError, simulate } from "../src/simulation";
+import {
+  FeesExceedTotalAssetsError,
+  InsufficientSafeAssetsError,
+  LossExceedsTotalAssetsError,
+  simulate,
+} from "../src/simulation";
 import { SECONDS_PER_YEAR } from "../src/constants";
 import { computeTotalAssetsAtHighWaterMark } from "../src/totalAssetsAtHighWaterMark";
 import { SimulationInput } from "../src/types";
-import { Version } from "@lagoon-protocol/v0-core";
+import { MathLib, SettleMode, Version } from "@lagoon-protocol/v0-core";
 
 
 test("simulation should not throw an error", () => {
@@ -203,4 +208,137 @@ test("a proposed total assets of 0 is a proposal, not a missing value", () => {
   expect(computeTotalAssetsAtHighWaterMark({ ...closingVault }, 0n)).not.toBe(
     computeTotalAssetsAtHighWaterMark({ ...closingVault })
   );
+});
+
+test("v1.0.0 takes the management fee on the average, like v0.6.0", () => {
+  const v1 = { ...closingVault, version: Version.v1_0_0 };
+  expect(simulate(v1, settlementAt(120_000_000n)).managementFees).toEqual(
+    simulate(closingVault, settlementAt(120_000_000n)).managementFees
+  );
+});
+
+test("v1.0.0 caps the management fee at the proposed total assets instead of reverting", () => {
+  const v1 = { ...closingVault, version: Version.v1_0_0, totalAssets: 1000n, totalSupply: 10n ** 15n, lastFeeTime: 0n };
+  const at = (proposed: bigint) => ({ ...settlementAt(proposed), simulationTimestamp: BigInt(SECONDS_PER_YEAR) });
+  expect(simulate(v1, at(10n)).managementFees.manager.inAssets).toBeLessThanOrEqual(10n);
+  expect(() => simulate(v1, at(0n))).not.toThrow();
+});
+
+// A v1.0.0 vault at a price of 1, with no fees and no pending proposal.
+const v1Vault = {
+  decimals: 18,
+  underlyingDecimals: 6,
+  newTotalAssets: MathLib.MAX_UINT_256,
+  totalAssets: 100_000_000n,
+  totalSupply: 100n * 10n ** 18n,
+  highWaterMark: 1_000_000n,
+  lastFeeTime: 1780305935n,
+  feeRates: { managementRate: 0, performanceRate: 0, entryRate: 0, exitRate: 0 },
+  version: Version.v1_0_0,
+  protocolRate: 0n,
+};
+const v1Input = (overrides: Partial<SimulationInput>): SimulationInput => ({
+  totalAssetsForSimulation: 100_000_000n,
+  assetsInSafe: 0n,
+  pendingSiloBalances: { assets: 0n, shares: 0n },
+  pendingSettlement: { assets: 0n, shares: 0n },
+  simulationTimestamp: 1790334000n,
+  ...overrides,
+});
+const alice = "0x0000000000000000000000000000000000000001";
+
+test("a referenced valuation applies the change measured since the reference", () => {
+  // 100 measured at 110, then 50 deposited: the vault holds 150 and 160 is applied.
+  const vault = { ...v1Vault, totalAssets: 150_000_000n, feeRates: { ...v1Vault.feeRates, managementRate: 200 } };
+  const referenced = simulate(vault, v1Input({ totalAssetsForSimulation: 110_000_000n, referenceTotalAssets: 100_000_000n }));
+  const plain = simulate(vault, v1Input({ totalAssetsForSimulation: 160_000_000n }));
+  expect(referenced.appliedTotalAssets).toBe(160_000_000n);
+  expect(referenced).toEqual(plain);
+
+  // A reference equal to the current total assets changes nothing.
+  expect(simulate(vault, v1Input({ totalAssetsForSimulation: 110_000_000n, referenceTotalAssets: 150_000_000n }))).toEqual(
+    simulate(vault, v1Input({ totalAssetsForSimulation: 110_000_000n }))
+  );
+});
+
+test("a referenced loss larger than the total assets is refused", () => {
+  const vault = { ...v1Vault, totalAssets: 10_000_000n };
+  expect(() =>
+    simulate(vault, v1Input({ totalAssetsForSimulation: 50_000_000n, referenceTotalAssets: 100_000_000n }))
+  ).toThrow(LossExceedsTotalAssetsError);
+});
+
+test("each settle mode settles its own side only", () => {
+  const pending = { assets: 20_000_000n, shares: 10n * 10n ** 18n };
+  const at = (settleMode: SettleMode) =>
+    simulate(v1Vault, v1Input({ pendingSiloBalances: pending, assetsInSafe: 10_000_000n, settleMode })).totalAssets;
+  expect(at(SettleMode.None)).toBe(100_000_000n);
+  expect(at(SettleMode.Deposit)).toBe(120_000_000n);
+  expect(at(SettleMode.Redeem)).toBe(90_000_000n);
+  expect(at(SettleMode.Both)).toBe(110_000_000n);
+});
+
+test("settleDeposit still works: true settles both sides, false redemptions only", () => {
+  const pending = { assets: 20_000_000n, shares: 10n * 10n ** 18n };
+  const at = (overrides: Partial<SimulationInput>) =>
+    simulate(v1Vault, v1Input({ pendingSiloBalances: pending, assetsInSafe: 10_000_000n, ...overrides }));
+  expect(at({ settleDeposit: true })).toEqual(at({ settleMode: SettleMode.Both }));
+  expect(at({ settleDeposit: false })).toEqual(at({ settleMode: SettleMode.Redeem }));
+});
+
+test("v1.0.0 refuses a settlement the Safe cannot fund, older versions skip the redemptions", () => {
+  const input = (settleMode: SettleMode) =>
+    v1Input({ pendingSiloBalances: { assets: 4_000_000n, shares: 10n * 10n ** 18n }, settleMode });
+  expect(() => simulate(v1Vault, input(SettleMode.Redeem))).toThrow(InsufficientSafeAssetsError);
+  // The deposits fund 4 of the 10 needed: Both is refused too, and the error says what is missing.
+  try {
+    simulate(v1Vault, input(SettleMode.Both));
+    expect.unreachable();
+  } catch (error) {
+    expect((error as InsufficientSafeAssetsError).assetsToUnwind).toBe(6_000_000n);
+  }
+  expect(simulate(v1Vault, input(SettleMode.Deposit)).totalAssets).toBe(104_000_000n);
+  const v06 = simulate({ ...v1Vault, version: Version.v0_6_0 }, input(SettleMode.Both));
+  expect(v06.totalAssets).toBe(104_000_000n);
+  expect(v06.assetsToUnwind).toBe(6_000_000n);
+});
+
+test("picks join the batch, standby amounts that are not picked stay out", () => {
+  // The silo holds 30 assets of which 25 are standby, and 15 shares of which 10 are standby.
+  const base = {
+    pendingSiloBalances: { assets: 30_000_000n, shares: 15n * 10n ** 18n },
+    standby: { assets: 25_000_000n, shares: 10n * 10n ** 18n },
+    assetsInSafe: 50_000_000n,
+    settleMode: SettleMode.Both,
+  };
+  // No picks: 5 deposited, 5 redeemed.
+  expect(simulate(v1Vault, v1Input(base)).totalAssets).toBe(100_000_000n);
+  // A full deposit pick of 20 and a partial redeem pick of 4: 25 deposited, 9 redeemed.
+  const picked = simulate(
+    v1Vault,
+    v1Input({
+      ...base,
+      depositPicks: [{ controller: alice, assets: 20_000_000n }],
+      redeemPicks: [{ controller: alice, shares: 4n * 10n ** 18n }],
+    })
+  );
+  expect(picked.totalAssets).toBe(116_000_000n);
+  // Picked shares count in what the Safe must fund.
+  expect(() =>
+    simulate(v1Vault, v1Input({ ...base, assetsInSafe: 0n, settleMode: SettleMode.Redeem, redeemPicks: [{ controller: alice, shares: 4n * 10n ** 18n }] }))
+  ).toThrow(InsufficientSafeAssetsError);
+});
+
+test("with a pending proposal, picks add to the frozen batch", () => {
+  const result = simulate(
+    { ...v1Vault, pendingReferencedProposal: { referenceTotalAssets: 0n, newTotalAssets: 0n } },
+    v1Input({
+      pendingSiloBalances: { assets: 40_000_000n, shares: 0n },
+      pendingSettlement: { assets: 5_000_000n, shares: 0n },
+      standby: { assets: 25_000_000n, shares: 0n },
+      depositPicks: [{ controller: alice, assets: 20_000_000n }],
+      settleMode: SettleMode.Deposit,
+    })
+  );
+  expect(result.totalAssets).toBe(125_000_000n);
 });

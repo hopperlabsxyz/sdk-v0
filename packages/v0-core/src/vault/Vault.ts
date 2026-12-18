@@ -5,13 +5,17 @@ import {
   vaultAbi_v0_5_0,
   vaultAbi_v0_5_1,
   vaultAbi_v0_6_0,
+  vaultAbi_v1_0_0,
 } from "../constants/abis";
 import { type RoundingDirection } from "../math";
 import { type IToken, Token } from "../token/Token";
 import { type Address, type BigIntish } from "../types";
 import { VaultUtils } from "./VaultUtils";
 
+const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000" as Address;
+
 export enum Version {
+  v1_0_0 = "v1.0.0",
   v0_6_0 = "v0.6.0",
   v0_5_1 = "v0.5.1",
   v0_5_0 = "v0.5.0",
@@ -21,7 +25,7 @@ export enum Version {
   v0_1_0 = "v0.1.0",
 }
 
-export const LATEST_VERSION = Version.v0_6_0;
+export const LATEST_VERSION = Version.v1_0_0;
 
 export type VersionOrLatest = Version | "latest";
 
@@ -31,6 +35,7 @@ export function resolveVersion(version: VersionOrLatest): Version {
 
 export function isValidVersion(version: string): version is Version {
   switch (version) {
+    case Version.v1_0_0:
     case Version.v0_6_0:
     case Version.v0_5_1:
     case Version.v0_5_0:
@@ -53,6 +58,47 @@ export enum State {
 export enum AccessMode {
   Blacklist = 0,
   Whitelist = 1,
+}
+
+/** Which synchronous operations the vault allows (v0.6.0+) — mirrors `SyncMode` in `primitives/Enums.sol`. */
+export enum SyncMode {
+  Both = 0,
+  SyncDeposit = 1,
+  SyncRedeem = 2,
+  None = 3,
+}
+
+/** Who can receive shares in a transfer — mirrors `TransferMode` in `primitives/Enums.sol`. */
+export enum TransferMode {
+  Unrestricted = 0,
+  AllowedOnly = 1,
+  Disabled = 2,
+}
+
+/** What a v1.0.0 `settle` call settles — mirrors `SettleMode` in `primitives/Enums.sol`. */
+export enum SettleMode {
+  None = 0,
+  Deposit = 1,
+  Redeem = 2,
+  Both = 3,
+}
+
+/** A standby deposit request to include in a settlement, in assets. */
+export interface DepositPick {
+  controller: Address;
+  assets: bigint;
+}
+
+/** A standby redeem request to include in a settlement, in shares. */
+export interface RedeemPick {
+  controller: Address;
+  shares: bigint;
+}
+
+/** A valuation proposed against a reference, waiting to be settled (v1.0.0). */
+export interface ReferencedProposal {
+  referenceTotalAssets: bigint;
+  newTotalAssets: bigint;
 }
 
 export enum FeeType {
@@ -161,6 +207,7 @@ export interface IVault extends IToken {
   safeLocked?: boolean;
   superOperatorLocked?: boolean;
   maxCap?: bigint;
+  syncMode?: SyncMode;
   isSyncRedeemAllowed?: boolean;
   isAsyncOnly?: boolean;
   accessMode?: AccessMode;
@@ -169,6 +216,15 @@ export interface IVault extends IToken {
   guardrailsLowerRate?: bigint;
   externalSanctionsList?: Address;
   allowHighWaterMarkReset?: boolean;
+  minDeposit?: bigint;
+  standbyAssets?: bigint;
+  standbyShares?: bigint;
+  depositCherryPick?: boolean;
+  redeemCherryPick?: boolean;
+  pendingReferencedProposal?: ReferencedProposal | null;
+  transferMode?: TransferMode;
+  liquidityBuffer?: Address;
+  liquidityAccount?: Address;
 }
 
 export class Vault extends Token implements IVault {
@@ -363,7 +419,10 @@ export class Vault extends Token implements IVault {
   /** The maximum deposit cap */
   public readonly maxCap: bigint;
 
-  /** Whether synchronous redeem is allowed */
+  /** Which synchronous operations are allowed (v0.6.0+) */
+  public readonly syncMode: SyncMode;
+
+  /** Whether the sync mode allows synchronous redeem. The valuation must also not be expired, see totalAssetsExpiration */
   public readonly isSyncRedeemAllowed: boolean;
 
   /** Whether async-only mode is activated (one-way, irreversible) */
@@ -382,6 +441,35 @@ export class Vault extends Token implements IVault {
 
   /** Whether the safe can reset the high water mark to current price per share */
   public readonly allowHighWaterMarkReset: boolean;
+
+  /// v1.0.0 storage ///
+
+  /** The smallest deposit accepted, in assets */
+  public readonly minDeposit: bigint;
+
+  /** The assets of the deposit requests waiting in standby */
+  public readonly standbyAssets: bigint;
+
+  /** The shares of the redeem requests waiting in standby */
+  public readonly standbyShares: bigint;
+
+  /** Whether new deposit requests go to standby, to be picked at settlement */
+  public readonly depositCherryPick: boolean;
+
+  /** Whether new redeem requests go to standby, to be picked at settlement */
+  public readonly redeemCherryPick: boolean;
+
+  /** The referenced proposal waiting to be settled, null when none is */
+  public readonly pendingReferencedProposal: ReferencedProposal | null;
+
+  /** Who can receive shares in a transfer */
+  public readonly transferMode: TransferMode;
+
+  /** The ERC4626 vault sync redeems pull liquidity from, the zero address when disabled */
+  public readonly liquidityBuffer: Address;
+
+  /** The account sync redeems are paid from: the safe unless another one is set */
+  public readonly liquidityAccount: Address;
 
   /// Bytecoded ///
   public readonly version: VersionOrLatest;
@@ -425,6 +513,7 @@ export class Vault extends Token implements IVault {
     safeLocked,
     superOperatorLocked,
     maxCap,
+    syncMode,
     isSyncRedeemAllowed,
     isAsyncOnly,
     accessMode,
@@ -433,6 +522,15 @@ export class Vault extends Token implements IVault {
     guardrailsLowerRate,
     externalSanctionsList,
     allowHighWaterMarkReset,
+    minDeposit,
+    standbyAssets,
+    standbyShares,
+    depositCherryPick,
+    redeemCherryPick,
+    pendingReferencedProposal,
+    transferMode,
+    liquidityBuffer,
+    liquidityAccount,
     ...config
   }: IVault) {
     super({ ...config, decimals: 18 });
@@ -474,13 +572,28 @@ export class Vault extends Token implements IVault {
     this.safeLocked = safeLocked ?? false;
     this.superOperatorLocked = superOperatorLocked ?? false;
     this.maxCap = maxCap ?? 0n;
-    this.isSyncRedeemAllowed = isSyncRedeemAllowed ?? false;
+    this.syncMode = syncMode ?? SyncMode.Both;
+    // Older vaults read as Both in storage but have no sync redeem
+    const hasSyncRedeem = ["latest", Version.v1_0_0, Version.v0_6_0].includes(version);
+    this.isSyncRedeemAllowed =
+      isSyncRedeemAllowed ??
+      (hasSyncRedeem && syncMode !== undefined && (syncMode === SyncMode.Both || syncMode === SyncMode.SyncRedeem));
     this.isAsyncOnly = isAsyncOnly ?? false;
     this.guardrailsActivated = guardrailsActivated ?? false;
     this.guardrailsUpperRate = guardrailsUpperRate ?? 0n;
     this.guardrailsLowerRate = guardrailsLowerRate ?? 0n;
     this.externalSanctionsList = externalSanctionsList ?? ("0x0000000000000000000000000000000000000000" as Address);
     this.allowHighWaterMarkReset = allowHighWaterMarkReset ?? false;
+    this.minDeposit = minDeposit ?? 0n;
+    this.standbyAssets = standbyAssets ?? 0n;
+    this.standbyShares = standbyShares ?? 0n;
+    this.depositCherryPick = depositCherryPick ?? false;
+    this.redeemCherryPick = redeemCherryPick ?? false;
+    this.pendingReferencedProposal = pendingReferencedProposal ?? null;
+    this.transferMode = transferMode ?? TransferMode.Unrestricted;
+    this.liquidityBuffer = liquidityBuffer ?? ZERO_ADDRESS;
+    // The zero address in storage means the default: the safe
+    this.liquidityAccount = liquidityAccount && liquidityAccount !== ZERO_ADDRESS ? liquidityAccount : safe;
   }
 
   public convertToAssets(
@@ -516,6 +629,8 @@ export class Vault extends Token implements IVault {
 
   public getAbi() {
     switch (this.version) {
+      case Version.v1_0_0:
+        return vaultAbi_v1_0_0;
       case Version.v0_6_0:
         return vaultAbi_v0_6_0;
       case Version.v0_5_1:

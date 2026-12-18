@@ -30,3 +30,9 @@ export const testArbitrumV060PostDeploy = createViemTest(arbitrum, {
   forkUrl: process.env.ARBITRUM_RPC_URL,
   forkBlockNumber: 442_442_579,
 });
+
+// v1.0.0 test vault on Arbitrum — last block of its scripted session; each test reads an earlier block
+export const testArbitrumV100 = createViemTest(arbitrum, {
+  forkUrl: process.env.ARBITRUM_RPC_URL,
+  forkBlockNumber: 534_442_571,
+});

@@ -1,3 +1,63 @@
+# Changelog — SDK v1.0.0 support
+
+Adds vault v1.0.0. Nothing changes for older vaults.
+
+### Version and ABI
+
+- `Version.v1_0_0`; `LATEST_VERSION` is now v1.0.0.
+- `vaultAbi_v1_0_0` holds the vault and its libraries: every event and error a v1.0.0 vault can emit, including those declared in libraries.
+- `factoryAbi_v3` now matches the deployed factory. `createVaultProxy` takes either the encoded `initialize` call (`bytes`, the way to create a v0.6.0 or v1.0.0 vault) or the v0.5 init struct. The overload taking the v0.6.0 struct was never deployed and is removed.
+- Enums `TransferMode` and `SettleMode`, types `DepositPick`, `RedeemPick`, `ReferencedProposal`, and 17 new event classes.
+- The v1.0.0 implementation address is in `addresses` (`v1_0_0`) for the chains where it is deployed.
+
+### `Vault` and `fetchVault` — v1.0.0 state
+
+All optional on `IVault`, with these defaults on older vaults:
+
+```diff
+  const vault = await fetchVault(address, client);
++ vault.syncMode                   // SyncMode.Both (v0.6.0+)
++ vault.minDeposit                 // 0n
++ vault.standbyAssets              // 0n
++ vault.standbyShares              // 0n
++ vault.depositCherryPick          // false
++ vault.redeemCherryPick           // false
++ vault.pendingReferencedProposal  // null, or { referenceTotalAssets, newTotalAssets }
++ vault.transferMode               // TransferMode.Unrestricted
++ vault.liquidityBuffer            // zero address
++ vault.liquidityAccount           // the safe
+```
+
+New readers: `fetchV100State`, `fetchStandbyPools`, `fetchReferencedProposal`, `fetchStandbyEpochIds`. `fetchPendingSettlement` leaves the standby pools out, and `fetchUser` knows when a standby request is onboarded.
+
+### Fix: `isSyncRedeemAllowed`
+
+`fetchIsSyncRedeemAllowed` and `vault.isSyncRedeemAllowed` read the sync mode as a boolean and were wrong for every mode, on v0.6.0 too. They now return true when the mode is `Both` or `SyncRedeem`. The contract also requires a valuation that is not expired: compare `vault.totalAssetsExpiration` with the block time. New: `SyncMode`, `vault.syncMode`, `fetchSyncMode`.
+
+### `simulate()`
+
+```diff
+  simulate(vault, {
+    totalAssetsForSimulation,
+    assetsInSafe,
+    pendingSiloBalances,
+    pendingSettlement,
+-   settleDeposit: true,
++   settleMode: SettleMode.Both,                    // settleDeposit still works when settleMode is absent
++   referenceTotalAssets,                           // simulates a proposal made against a reference
++   standby: { assets: vault.standbyAssets, shares: vault.standbyShares },
++   depositPicks: [{ controller, assets }],
++   redeemPicks: [{ controller, shares }],
+  });
++ result.appliedTotalAssets
+```
+
+- The picks are taken as given: `simulate()` does not check that they can be honored.
+- Fees on v1.0.0: the management fee is capped at the proposed total assets.
+- Throws `LossExceedsTotalAssetsError` when a referenced loss exceeds the total assets, and `InsufficientSafeAssetsError` when a v1.0.0 settlement would revert because the Safe cannot fund the redemptions.
+
+---
+
 # Changelog — SDK v0.6.0
 
 ## Breaking Changes

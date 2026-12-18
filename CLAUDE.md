@@ -60,7 +60,7 @@ packages/
 
 ## Vault Versions
 
-SDK supports v0.1.0 through v0.6.0. Latest is `v0_6_0`. Version-specific logic is gated by the `Version` enum in `Vault.ts`. When adding version-specific features, make new fields optional on `IVault` and provide defaults on the `Vault` class.
+SDK supports v0.1.0 through v1.0.0. Latest is `v1_0_0`. Version-specific logic is gated by the `Version` enum in `Vault.ts`. When adding version-specific features, make new fields optional on `IVault` and provide defaults on the `Vault` class.
 
 ## Build & Test
 

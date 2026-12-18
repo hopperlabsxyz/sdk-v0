@@ -2,7 +2,7 @@ import { type Address, User, vaultAbi_v0_5_0 as vaultAbi } from "@lagoon-protoco
 import {  type Client } from "viem";
 import type { FetchParameters } from "../types";
 import { readContract } from "viem/actions";
-import { convertToAssets, convertToShares, fetchEpochAndSettleIds, fetchLastDepositRequestId, fetchLastRedeemRequestId } from "./Vault";
+import { convertToAssets, convertToShares, fetchEpochAndSettleIds, fetchLastDepositRequestId, fetchLastRedeemRequestId, fetchStandbyEpochIds, STANDBY_DEPOSIT_ID, STANDBY_REDEEM_ID } from "./Vault";
 import { fetchBalanceOf } from "./Token";
 
 
@@ -34,8 +34,15 @@ export async function fetchUser(
     fetchMaxRedeem({ address }, vault, client, parameters),
     fetchBalanceOf({ address: vault }, address, client, parameters),
   ]);
-  const hasDepositRequestOnboarded = lastDepositRequestId === depositEpochId ? false : pendingDepositRequest > 0n;
-  const hasRedeemRequestOnboarded = lastRedeemRequestId === redeemEpochId ? false : pendingRedeemRequest > 0n;
+  // A standby request has a reserved id: it is onboarded once a proposal moved the epoch past the one it was opened in.
+  const standby =
+    lastDepositRequestId === STANDBY_DEPOSIT_ID || lastRedeemRequestId === STANDBY_REDEEM_ID
+      ? await fetchStandbyEpochIds({ address: vault }, address, client, parameters)
+      : undefined;
+  const depositRequestEpochId = lastDepositRequestId === STANDBY_DEPOSIT_ID ? standby?.depositEpochId : lastDepositRequestId;
+  const redeemRequestEpochId = lastRedeemRequestId === STANDBY_REDEEM_ID ? standby?.redeemEpochId : lastRedeemRequestId;
+  const hasDepositRequestOnboarded = depositRequestEpochId === depositEpochId ? false : pendingDepositRequest > 0n;
+  const hasRedeemRequestOnboarded = redeemRequestEpochId === redeemEpochId ? false : pendingRedeemRequest > 0n;
 
   const [maxMint, maxWithdraw, pendingDepositRequestInShares, pendingRedeemRequestInAssets, balanceInAssets] = await Promise.all([
     fetchMaxMint({ address, lastRequestDepositId: BigInt(lastDepositRequestId) }, vault, client, parameters), 
