@@ -23,6 +23,7 @@ import {
   parseAbi,
   type Address,
   type Client,
+  type Hex,
 } from "viem";
 import { vaultAbi_v0_5_0 as vaultAbi } from "@lagoon-protocol/v0-core";
 
@@ -351,9 +352,65 @@ export async function fetchSettleData(
   }
 }
 
+/** Reserved request ids of the v1.0.0 standby pools, `type(uint40).max` and `type(uint40).max - 1`. */
+export const STANDBY_DEPOSIT_ID = 2 ** 40 - 1;
+export const STANDBY_REDEEM_ID = 2 ** 40 - 2;
+
+/** Reads one slot of the ERC7540 storage as a number. Slots a version does not use read as 0. */
+async function readERC7540Slot(address: Address, slot: Hex, client: Client, parameters: FetchParameters) {
+  const data = await getStorageAt(client, { slot, address, ...parameters });
+  if (!data) throw new StorageFetchError(slot);
+  return hexToBigInt(data);
+}
+
+/** Gets the standby pool totals (v1.0.0). Both are 0 on older vaults. */
+export async function fetchStandbyPools(
+  { address }: { address: Address },
+  client: Client,
+  parameters: FetchParameters = {}
+) {
+  const [assets, shares] = await Promise.all([
+    readERC7540Slot(address, getStorageSlot(EncodingUtils.ERC7540_STORAGE_LOCATION, 14), client, parameters),
+    readERC7540Slot(address, getStorageSlot(EncodingUtils.ERC7540_STORAGE_LOCATION, 15), client, parameters),
+  ]);
+  return { assets, shares };
+}
+
+/** Gets the pending referenced proposal (v1.0.0). Null when none is pending, and on older vaults. */
+export async function fetchReferencedProposal(
+  { address }: { address: Address },
+  client: Client,
+  parameters: FetchParameters = {}
+) {
+  const [flags, referenceTotalAssets, newTotalAssets] = await Promise.all([
+    readERC7540Slot(address, getStorageSlot(EncodingUtils.ERC7540_STORAGE_LOCATION, 12), client, parameters),
+    readERC7540Slot(address, getStorageSlot(EncodingUtils.ERC7540_STORAGE_LOCATION, 19), client, parameters),
+    readERC7540Slot(address, getStorageSlot(EncodingUtils.ERC7540_STORAGE_LOCATION, 20), client, parameters),
+  ]);
+  // isTotalAssetsProposedWithReference is byte 2 of slot 12; the two values are stale when it is false
+  if (((flags >> 16n) & 1n) === 0n) return null;
+  return { referenceTotalAssets, newTotalAssets };
+}
+
+/** Gets the epochs at which a controller's standby requests were opened (v1.0.0). */
+export async function fetchStandbyEpochIds(
+  { address }: { address: Address },
+  userAddress: Address,
+  client: Client,
+  parameters: FetchParameters = {}
+) {
+  const slotOf = (index: number) =>
+    getMappingSlot(getStorageSlot(EncodingUtils.ERC7540_STORAGE_LOCATION, index), pad(userAddress));
+  const [depositEpochId, redeemEpochId] = await Promise.all([
+    readERC7540Slot(address, slotOf(16), client, parameters),
+    readERC7540Slot(address, slotOf(17), client, parameters),
+  ]);
+  return { depositEpochId: Number(depositEpochId), redeemEpochId: Number(redeemEpochId) };
+}
+
 /**
  * Gets pending asset amounts to be deposited for a specific settlement. If no valuation
- * has been proposed, we will return the pending silo assets.
+ * has been proposed, we will return the pending silo assets, without the standby pool.
  *
  * @param vault - Vault object with address, pendingSilo, and asset
  * @param settleId - Settlement id to query
@@ -379,18 +436,20 @@ export async function fetchPendingSettlementAssets(
   client: Client,
   parameters: FetchParameters & { revalidate?: boolean } = { revalidate: false }
 ) {
-  const [settleData, pendingSiloAssets, newTotalAssets] = await Promise.all([
+  const [settleData, pendingSiloAssets, newTotalAssets, referencedProposal, standby] = await Promise.all([
     fetchSettleData({ address }, settleId, client, parameters),
     fetchBalanceOf({ address: asset }, pendingSilo, client, parameters),
     fetchNewTotalAssets({ address }, client, parameters),
+    fetchReferencedProposal({ address }, client, parameters),
+    fetchStandbyPools({ address }, client, parameters),
   ]);
-  if (newTotalAssets === maxUint256) return pendingSiloAssets;
+  if (newTotalAssets === maxUint256 && referencedProposal === null) return pendingSiloAssets - standby.assets;
   return settleData.pendingAssets;
 }
 
 /**
  * Gets pending share amounts to be redeemed for a specific settlement. If no valuation
- * has been proposed, we will return the pending silo shares.
+ * has been proposed, we will return the pending silo shares, without the standby pool.
  *
  * @param vault - Vault object with address and pendingSilo
  * @param settleId - Settlement id to query
@@ -414,12 +473,14 @@ export async function fetchPendingSettlementShares(
   client: Client,
   parameters: FetchParameters & { revalidate?: boolean } = { revalidate: false }
 ) {
-  const [settleData, pendingSiloShares, newTotalAssets] = await Promise.all([
+  const [settleData, pendingSiloShares, newTotalAssets, referencedProposal, standby] = await Promise.all([
     fetchSettleData({ address }, settleId, client, parameters),
     fetchBalanceOf({ address }, pendingSilo, client, parameters),
     fetchNewTotalAssets({ address }, client, parameters),
+    fetchReferencedProposal({ address }, client, parameters),
+    fetchStandbyPools({ address }, client, parameters),
   ]);
-  if (newTotalAssets === maxUint256) return pendingSiloShares;
+  if (newTotalAssets === maxUint256 && referencedProposal === null) return pendingSiloShares - standby.shares;
   return settleData.pendingShares;
 }
 
