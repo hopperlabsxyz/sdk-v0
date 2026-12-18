@@ -60,6 +60,14 @@ export enum AccessMode {
   Whitelist = 1,
 }
 
+/** Which synchronous operations the vault allows (v0.6.0+) — mirrors `SyncMode` in `primitives/Enums.sol`. */
+export enum SyncMode {
+  Both = 0,
+  SyncDeposit = 1,
+  SyncRedeem = 2,
+  None = 3,
+}
+
 /** Who can receive shares in a transfer — mirrors `TransferMode` in `primitives/Enums.sol`. */
 export enum TransferMode {
   Unrestricted = 0,
@@ -199,6 +207,7 @@ export interface IVault extends IToken {
   safeLocked?: boolean;
   superOperatorLocked?: boolean;
   maxCap?: bigint;
+  syncMode?: SyncMode;
   isSyncRedeemAllowed?: boolean;
   isAsyncOnly?: boolean;
   accessMode?: AccessMode;
@@ -410,7 +419,10 @@ export class Vault extends Token implements IVault {
   /** The maximum deposit cap */
   public readonly maxCap: bigint;
 
-  /** Whether synchronous redeem is allowed */
+  /** Which synchronous operations are allowed (v0.6.0+) */
+  public readonly syncMode: SyncMode;
+
+  /** Whether the sync mode allows synchronous redeem. The valuation must also not be expired, see totalAssetsExpiration */
   public readonly isSyncRedeemAllowed: boolean;
 
   /** Whether async-only mode is activated (one-way, irreversible) */
@@ -501,6 +513,7 @@ export class Vault extends Token implements IVault {
     safeLocked,
     superOperatorLocked,
     maxCap,
+    syncMode,
     isSyncRedeemAllowed,
     isAsyncOnly,
     accessMode,
@@ -559,7 +572,12 @@ export class Vault extends Token implements IVault {
     this.safeLocked = safeLocked ?? false;
     this.superOperatorLocked = superOperatorLocked ?? false;
     this.maxCap = maxCap ?? 0n;
-    this.isSyncRedeemAllowed = isSyncRedeemAllowed ?? false;
+    this.syncMode = syncMode ?? SyncMode.Both;
+    // Older vaults read as Both in storage but have no sync redeem
+    const hasSyncRedeem = ["latest", Version.v1_0_0, Version.v0_6_0].includes(version);
+    this.isSyncRedeemAllowed =
+      isSyncRedeemAllowed ??
+      (hasSyncRedeem && syncMode !== undefined && (syncMode === SyncMode.Both || syncMode === SyncMode.SyncRedeem));
     this.isAsyncOnly = isAsyncOnly ?? false;
     this.guardrailsActivated = guardrailsActivated ?? false;
     this.guardrailsUpperRate = guardrailsUpperRate ?? 0n;

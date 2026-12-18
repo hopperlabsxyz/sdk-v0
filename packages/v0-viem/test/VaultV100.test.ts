@@ -1,6 +1,6 @@
 import { describe, expect } from "vitest";
 import { zeroAddress, type Address } from "viem";
-import { TransferMode, Version } from "@lagoon-protocol/v0-core";
+import { SyncMode, TransferMode, Version } from "@lagoon-protocol/v0-core";
 import { testArbitrumV100 as test } from "./setup";
 import {
   fetchEpochAndSettleIds,
@@ -109,6 +109,8 @@ describe("v1.0.0 readers", () => {
     // the fork block, after the last step: minimum deposit of 1 wei, transfers to allowed accounts only
     const v = await fetchVault(vault, client);
     expect(v.version).toBe(Version.v1_0_0);
+    expect(v.syncMode).toBe(SyncMode.Both);
+    expect(v.isSyncRedeemAllowed).toBe(true);
     expect(v.minDeposit).toBe(1n);
     expect(v.transferMode).toBe(TransferMode.AllowedOnly);
     expect(v.standbyAssets).toBe(2n * UNIT);

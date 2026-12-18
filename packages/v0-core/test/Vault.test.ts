@@ -2,7 +2,7 @@ import { test, describe, expect } from "bun:test";
 import { Vault } from "../src/Vault";
 import { AccessMode } from "../src/Vault";
 import { VaultUtils } from "@lagoon-protocol/v0-core";
-import { addresses, ChainId, Version, EncodingUtils, factoryAbi_v3, vaultAbi_v0_6_0, vaultAbi_v0_5_1, vaultAbi_v1_0_0, isValidVersion, resolveVersion, SettleMode, type InitStruct, type InitStruct_v0_6_0 } from "@lagoon-protocol/v0-core";
+import { addresses, ChainId, Version, EncodingUtils, factoryAbi_v3, vaultAbi_v0_6_0, vaultAbi_v0_5_1, vaultAbi_v1_0_0, isValidVersion, resolveVersion, SettleMode, SyncMode, type InitStruct, type InitStruct_v0_6_0 } from "@lagoon-protocol/v0-core";
 import { AsyncOnlyActivated } from "../src/events/vault";
 import type { ILog } from "../src/events/Log";
 import { decodeAbiParameters, decodeFunctionData, encodeFunctionData, parseAbiParameter, type Hex } from "viem";
@@ -442,6 +442,13 @@ describe("vault/Vault v0.6.0", () => {
     expect(decodedInit.performanceRate).toBe(init.performanceRate);
     expect(decodedInit.enableWhitelist).toBe(init.enableWhitelist);
     expect(decodedInit.rateUpdateCooldown).toBe(init.rateUpdateCooldown);
+  })
+
+  test("isSyncRedeemAllowed follows the sync mode, from v0.6.0 only", () => {
+    const { isSyncRedeemAllowed: _, ...base } = v060Vault;
+    const allowed = (syncMode: SyncMode, version = Version.v1_0_0) => new Vault({ ...base, syncMode, version }).isSyncRedeemAllowed;
+    expect([SyncMode.Both, SyncMode.SyncDeposit, SyncMode.SyncRedeem, SyncMode.None].map((m) => allowed(m))).toEqual([true, false, true, false]);
+    expect(allowed(SyncMode.Both, Version.v0_5_0)).toBe(false);
   })
 
   test("factoryAbi_v3 encodes both createVaultProxy overloads", () => {

@@ -16,6 +16,7 @@ All optional on `IVault`, with these defaults on older vaults:
 
 ```diff
   const vault = await fetchVault(address, client);
++ vault.syncMode                   // SyncMode.Both (v0.6.0+)
 + vault.minDeposit                 // 0n
 + vault.standbyAssets              // 0n
 + vault.standbyShares              // 0n
@@ -28,6 +29,10 @@ All optional on `IVault`, with these defaults on older vaults:
 ```
 
 New readers: `fetchV100State`, `fetchStandbyPools`, `fetchReferencedProposal`, `fetchStandbyEpochIds`. `fetchPendingSettlement` leaves the standby pools out, and `fetchUser` knows when a standby request is onboarded.
+
+### Fix: `isSyncRedeemAllowed`
+
+`fetchIsSyncRedeemAllowed` and `vault.isSyncRedeemAllowed` read the sync mode as a boolean and were wrong for every mode, on v0.6.0 too. They now return true when the mode is `Both` or `SyncRedeem`. The contract also requires a valuation that is not expired: compare `vault.totalAssetsExpiration` with the block time. New: `SyncMode`, `vault.syncMode`, `fetchSyncMode`.
 
 ### `simulate()`
 

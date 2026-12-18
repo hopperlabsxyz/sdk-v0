@@ -6,6 +6,7 @@ import {
   State,
   Version,
   feeRegistryAbi_v2,
+  SyncMode,
   type AccessMode,
   type TransferMode,
   type Guardrails,
@@ -98,13 +99,13 @@ export async function fetchVault(
       fetchUpcomingFeeRates({ address }, client, parameters),
     ]);
     if (vaultResponse.data) {
-      const [securityCouncil, superOperator, safeLocked, superOperatorLocked, maxCap, isSyncRedeemAllowed, isAsyncOnly, accessMode, guardrails, guardrailsActivated, externalSanctionsList, allowHighWaterMarkReset, v100State] = await Promise.all([
+      const [securityCouncil, superOperator, safeLocked, superOperatorLocked, maxCap, syncMode, isAsyncOnly, accessMode, guardrails, guardrailsActivated, externalSanctionsList, allowHighWaterMarkReset, v100State] = await Promise.all([
         fetchSecurityCouncil({ address }, client, parameters),
         fetchSuperOperator({ address }, client, parameters),
         fetchSafeLocked({ address }, client, parameters),
         fetchSuperOperatorLocked({ address }, client, parameters),
         fetchMaxCap({ address }, client, parameters),
-        fetchIsSyncRedeemAllowed({ address }, client, parameters),
+        fetchSyncMode({ address }, client, parameters),
         fetchIsAsyncOnly({ address }, client, parameters),
         fetchAccessMode({ address }, client, parameters),
         fetchGuardrails({ address }, client, parameters),
@@ -123,7 +124,7 @@ export async function fetchVault(
         safeLocked,
         superOperatorLocked,
         maxCap,
-        isSyncRedeemAllowed,
+        syncMode,
         isAsyncOnly,
         accessMode,
         guardrailsActivated,
@@ -177,7 +178,7 @@ export async function fetchVault(
       safeLocked,
       superOperatorLocked,
       maxCap,
-      isSyncRedeemAllowed,
+      syncMode,
       isAsyncOnly,
       accessMode,
       guardrails,
@@ -227,7 +228,7 @@ export async function fetchVault(
       fetchSafeLocked({ address }, client, parameters),
       fetchSuperOperatorLocked({ address }, client, parameters),
       fetchMaxCap({ address }, client, parameters),
-      fetchIsSyncRedeemAllowed({ address }, client, parameters),
+      fetchSyncMode({ address }, client, parameters),
       fetchIsAsyncOnly({ address }, client, parameters),
       fetchAccessMode({ address }, client, parameters),
       fetchGuardrails({ address }, client, parameters),
@@ -272,7 +273,7 @@ export async function fetchVault(
       safeLocked,
       superOperatorLocked,
       maxCap,
-      isSyncRedeemAllowed,
+      syncMode,
       isAsyncOnly,
       accessMode,
       guardrailsActivated,
@@ -1266,32 +1267,34 @@ export async function fetchMaxCap(
   return hexToBigInt(data);
 }
 
-/**
- * Gets whether synchronous redeem is allowed (v0.6.0+)
- * @param address - Contract address
- * @param client - Viem client
- * @param params - Storage parameters including slot
- * @returns Promise with boolean
- */
-export async function fetchIsSyncRedeemAllowed(
+/** Gets the sync mode (v0.6.0+): byte 0 of ERC7540 slot 12. Older vaults read as Both. */
+export async function fetchSyncMode(
   { address }: { address: Address },
   client: Client,
   params: GetStorageAtParameters = {}
-): Promise<boolean> {
+): Promise<SyncMode> {
   const {
     slot = getStorageSlot(EncodingUtils.ERC7540_STORAGE_LOCATION, 12),
     ...restParams
   } = params;
   const data = await getStorageAt(client, { slot, address, ...restParams });
   if (!data) throw new StorageFetchError(slot);
-  // Slot 12 packs two bools: isSyncRedeemAllowed (byte 0) and isAsyncOnly (byte 1).
-  // Use bit extraction instead of hexToBool to handle the packed case correctly.
-  return (hexToBigInt(data) & 1n) !== 0n;
+  return Number(hexToBigInt(data) & 0xffn) as SyncMode;
+}
+
+/** Gets whether the sync mode allows synchronous redeem (v0.6.0+). The valuation must also not be expired. */
+export async function fetchIsSyncRedeemAllowed(
+  vault: { address: Address },
+  client: Client,
+  params: GetStorageAtParameters = {}
+): Promise<boolean> {
+  const mode = await fetchSyncMode(vault, client, params);
+  return mode === SyncMode.Both || mode === SyncMode.SyncRedeem;
 }
 
 /**
  * Gets whether async-only mode is activated (v0.6.0+)
- * Packed at byte offset 1 in ERC7540 slot 12 alongside isSyncRedeemAllowed (byte 0)
+ * Packed at byte offset 1 in ERC7540 slot 12 alongside syncMode (byte 0)
  * @param address - Contract address
  * @param client - Viem client
  * @param params - Storage parameters including slot
