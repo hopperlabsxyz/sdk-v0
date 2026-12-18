@@ -475,9 +475,8 @@ describe("vault/Vault v0.6.0", () => {
     const typedCalldata = encodeFunctionData({
       abi: factoryAbi_v3,
       functionName: 'createVaultProxy',
-      args: [logic, initialOwner, initialDelay, init, salt],
+      args: [logic, initialOwner, initialDelay, { ...init, enableWhitelist: true, rateUpdateCooldown: 0n }, salt],
     });
-    expect(typedCalldata).toMatch(/^0x/);
 
     const initializeBytes = EncodingUtils.initializeEncodedCall_v0_6_0({
       asset: init.underlying,
@@ -510,9 +509,9 @@ describe("vault/Vault v0.6.0", () => {
       functionName: 'createVaultProxy',
       args: [logic, initialOwner, initialDelay, initializeBytes, salt],
     });
-    expect(bytesCalldata).toMatch(/^0x/);
-    // The two overloads share the function name but have distinct selectors.
-    expect(typedCalldata.slice(0, 10)).not.toBe(bytesCalldata.slice(0, 10));
+    // The selectors of the deployed factory: the v0.5 struct overload and the bytes overload.
+    expect(typedCalldata.slice(0, 10)).toBe('0xff592eb5');
+    expect(bytesCalldata.slice(0, 10)).toBe('0x9dfe49f2');
   })
 });
 
