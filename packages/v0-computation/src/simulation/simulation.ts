@@ -1,10 +1,41 @@
-import { MathLib } from "@lagoon-protocol/v0-core";
+import { MathLib, resolveVersion, SettleMode, Version } from "@lagoon-protocol/v0-core";
 import type { VersionOrLatest } from "@lagoon-protocol/v0-core";
 import { VaultUtils } from "@lagoon-protocol/v0-core";
 import { computeTotalAssetsAtHighWaterMark } from "../totalAssetsAtHighWaterMark";
 import type { SimulationInput, SimulationResult } from "../types";
 import { computeFees } from "./fees";
 import { computeAPR } from "../APR";
+
+/** Thrown when a referenced valuation records a loss larger than the vault's total assets. */
+export class LossExceedsTotalAssetsError extends Error {
+  constructor() {
+    super("The loss exceeds the total assets: the proposal would revert.");
+    this.name = "LossExceedsTotalAssetsError";
+  }
+}
+
+/** Thrown when a v1.0.0 settlement would revert because the Safe cannot fund the redemptions. */
+export class InsufficientSafeAssetsError extends Error {
+  constructor(readonly assetsToUnwind: bigint) {
+    super(`The Safe is missing ${assetsToUnwind} assets to fund the redemptions: the settlement would revert.`);
+    this.name = "InsufficientSafeAssetsError";
+  }
+}
+
+/** Thrown when picks are given for a side the settle mode does not settle. */
+export class PicksNotAllowedError extends Error {
+  constructor() {
+    super("Picks were given for a side the settle mode does not settle: the settlement would revert.");
+    this.name = "PicksNotAllowedError";
+  }
+}
+
+/** The valuation a referenced proposal applies: the current total assets plus the change measured since the reference. */
+export function computeAppliedTotalAssets(totalAssets: bigint, referenceTotalAssets: bigint, newTotalAssets: bigint): bigint {
+  const applied = totalAssets + newTotalAssets - referenceTotalAssets;
+  if (applied < 0n) throw new LossExceedsTotalAssetsError();
+  return applied;
+}
 
 /**
  * Simulates a deposit or withdrawal of assets into a vault
@@ -25,16 +56,30 @@ export function simulate(
     feeRates: { managementRate: number; performanceRate: number; entryRate: number; exitRate: number };
     protocolRate: bigint;
     version: VersionOrLatest;
+    isTotalAssetsProposedWithReference?: boolean;
   },
   input: SimulationInput
 ): SimulationResult {
+  const appliedTotalAssets =
+    input.referenceTotalAssets === undefined
+      ? input.totalAssetsForSimulation
+      : computeAppliedTotalAssets(vault.totalAssets, input.referenceTotalAssets, input.totalAssetsForSimulation);
+  const mode = input.settleMode ?? (input.settleDeposit ? SettleMode.Both : SettleMode.Redeem);
+  const settlesDeposits = mode === SettleMode.Deposit || mode === SettleMode.Both;
+  const settlesRedeems = mode === SettleMode.Redeem || mode === SettleMode.Both;
+  const depositPicks = input.depositPicks ?? [];
+  const redeemPicks = input.redeemPicks ?? [];
+  if ((!settlesDeposits && depositPicks.length != 0) || (!settlesRedeems && redeemPicks.length != 0)) {
+    throw new PicksNotAllowedError();
+  }
+
   const decimalsOffset = vault.decimals - vault.underlyingDecimals;
   const oneShare = 10n ** BigInt(vault.decimals);
   const now = input.simulationTimestamp ?? BigInt(Math.trunc(new Date().getTime() / 1000));
 
   // We first compute the gross price per share. This is the price per share before the fees.
   const grossPricePerShare = VaultUtils.convertToAssets(oneShare, {
-    totalAssets: input.totalAssetsForSimulation,
+    totalAssets: appliedTotalAssets,
     totalSupply: vault.totalSupply,
     decimalsOffset,
   });
@@ -47,14 +92,24 @@ export function simulate(
 
   // We then compute the fees
   const { totalFees, performanceFees, managementFees, excessReturns } =
-    computeFees(vault, input.totalAssetsForSimulation, input.simulationTimestamp);
+    computeFees(vault, appliedTotalAssets, input.simulationTimestamp);
 
-  const canSettle = vault.newTotalAssets != MathLib.MAX_UINT_256;
+  // A proposal is pending, so the batch to settle is frozen. Otherwise the next proposal freezes
+  // everything in the silo but the standby pools.
+  const canSettle = vault.newTotalAssets != MathLib.MAX_UINT_256 || vault.isTotalAssetsProposedWithReference === true;
+  const assetsToDeposit = settlesDeposits
+    ? (canSettle ? input.pendingSettlement.assets : input.pendingSiloBalances.assets - (input.standby?.assets ?? 0n)) +
+      depositPicks.reduce((sum, pick) => sum + pick.assets, 0n)
+    : 0n;
+  const sharesToRedeem = settlesRedeems
+    ? (canSettle ? input.pendingSettlement.shares : input.pendingSiloBalances.shares - (input.standby?.shares ?? 0n)) +
+      redeemPicks.reduce((sum, pick) => sum + pick.shares, 0n)
+    : 0n;
   const totalSupplyAfterFees = vault.totalSupply + totalFees.inShares;
 
   // Now that we know the fees we can compute the new price per share.
   const netPricePerShare = VaultUtils.convertToAssets(oneShare, {
-    totalAssets: input.totalAssetsForSimulation,
+    totalAssets: appliedTotalAssets,
     totalSupply: totalSupplyAfterFees,
     decimalsOffset,
   });
@@ -102,11 +157,8 @@ export function simulate(
   // After updating the valuation and taking fees. We can compute the assets
   // deposited if there is a settlement.
   const assetsDepositedIfSettle = computeAssetsDepositedIfSettle({
-    settleDeposit: input.settleDeposit,
-    canSettle,
-    pendingSettlement: input.pendingSettlement,
-    pendingSiloBalances: input.pendingSiloBalances,
-    totalAssets: input.totalAssetsForSimulation,
+    assetsDepositedIfSettle: assetsToDeposit,
+    totalAssets: appliedTotalAssets,
     totalSupply: totalSupplyAfterFees,
     decimalsOffset,
     entryRate: vault.feeRates.entryRate,
@@ -116,10 +168,8 @@ export function simulate(
   // Same for the shares redeemed if there is a settlement and
   // without taking into assets available.
   const sharesRedeemedIfSettle = computeSharesRedeemsIfSettle({
-    canSettle,
-    pendingSettlement: input.pendingSettlement,
-    pendingSiloBalances: input.pendingSiloBalances,
-    totalAssets: input.totalAssetsForSimulation,
+    sharesRedeemedIfSettle: sharesToRedeem,
+    totalAssets: appliedTotalAssets,
     totalSupply: totalSupplyAfterFees,
     decimalsOffset,
     exitRate: vault.feeRates.exitRate,
@@ -133,6 +183,11 @@ export function simulate(
     assetsWithdrawnIfSettle: sharesRedeemedIfSettle.inAssets,
   });
 
+  // v1.0.0 reverts the whole settlement when the Safe cannot fund the redemptions; older versions skip them.
+  if (assetsToUnwind > 0n && resolveVersion(vault.version) === Version.v1_0_0) {
+    throw new InsufficientSafeAssetsError(assetsToUnwind);
+  }
+
   let assetsTransferedFromSafe = MathLib.max(
     0n,
     sharesRedeemedIfSettle.inAssets - assetsDepositedIfSettle.inAssets
@@ -141,8 +196,7 @@ export function simulate(
   // We can compute the total assets and total supply after the deposits and redemptions.
   const { totalAssets, totalSupply } = computeTotalsAfterDepositsAndRedemptions(
     {
-      settleDeposit: input.settleDeposit,
-      totalAssets: input.totalAssetsForSimulation,
+      totalAssets: appliedTotalAssets,
       totalSupply: totalSupplyAfterFees,
       assetsToUnwind,
       sharesRedeemedIfSettle,
@@ -166,6 +220,7 @@ export function simulate(
     grossPricePerShare,
     highWaterMark,
     totalAssets,
+    appliedTotalAssets,
     totalSupply,
     assetsTransferedFromSafe,
     excessReturns,
@@ -184,7 +239,6 @@ export function simulate(
  * @param totalSupply - The total supply of the vault before the deposits and redemptions after the fees
  * @param canHonorRedemptions - Whether the redemptions can be honored
  * @param sharesRedeemedIfSettle - The shares redeemed if settle
- * @param settleDeposit - Whether the curator wants to settle the deposits
  * @param assetsDepositedIfSettle - The assets deposited if settle
  * @param assetsInSafe - The assets in safe
  * @returns The total assets and total supply of the vault after the deposits and redemptions
@@ -194,10 +248,8 @@ function computeTotalsAfterDepositsAndRedemptions({
   totalSupply,
   assetsToUnwind,
   sharesRedeemedIfSettle,
-  settleDeposit,
   assetsDepositedIfSettle,
 }: {
-  settleDeposit: boolean;
   totalAssets: bigint;
   totalSupply: bigint;
   assetsToUnwind: bigint;
@@ -211,10 +263,8 @@ function computeTotalsAfterDepositsAndRedemptions({
   };
   assetsInSafe: bigint;
 }) {
-  if (settleDeposit) {
-    totalAssets += assetsDepositedIfSettle.inAssets;
-    totalSupply += assetsDepositedIfSettle.inShares;
-  }
+  totalAssets += assetsDepositedIfSettle.inAssets;
+  totalSupply += assetsDepositedIfSettle.inShares;
   // This time we take into assets available. If there are assets to unwind it
   // means that we can not honor the redemptions.
   if (assetsToUnwind == 0n) {
@@ -250,34 +300,21 @@ function computeAssetsToUnwind({
 
 /**
  * Computes the assets deposited if settle.
- * @param settleDeposit - Whether the curator wants to settle the deposits
- * @param canSettle - Whether the curator can settle the valuation
- * @param pendingSettlement - The pending settlement assets
- * @param pendingSiloBalances - The balance of the silo in assets
+ * @param assetsDepositedIfSettle - The assets the settlement deposits, 0 when it settles no deposits
  * @param totalAssets - The total assets of the vault before the deposits and redemptions.
  * @param totalSupply - The total supply of the vault before the deposits and redemptions after the fees.
  * @param decimalsOffset - The decimals offset of the vault
  * @returns The assets deposited if settle
  */
 function computeAssetsDepositedIfSettle({
-  settleDeposit,
-  canSettle,
-  pendingSettlement,
-  pendingSiloBalances,
+  assetsDepositedIfSettle,
   totalAssets,
   totalSupply,
   decimalsOffset,
   entryRate,
   protocolRate,
 }: {
-  settleDeposit: boolean;
-  canSettle: boolean;
-  pendingSettlement: {
-    assets: bigint;
-  };
-  pendingSiloBalances: {
-    assets: bigint;
-  };
+  assetsDepositedIfSettle: bigint;
   totalAssets: bigint;
   totalSupply: bigint;
   decimalsOffset: number;
@@ -291,17 +328,6 @@ function computeAssetsDepositedIfSettle({
     protocol: { inShares: bigint; inAssets: bigint };
   };
 } {
-  let assetsDepositedIfSettle = 0n;
-
-  // the curator wants to settle the deposits
-  if (settleDeposit) {
-    if (canSettle) {
-      // A valuation has been proposed, if we settle now we will settle the next settle deposit value
-      assetsDepositedIfSettle = pendingSettlement.assets;
-    } else assetsDepositedIfSettle = pendingSiloBalances.assets;
-    // if no valuation has been propose, we will first need to propose a valuation then we will be able to settle silo asset balance
-  }
-
   const totalShares = VaultUtils.convertToShares(assetsDepositedIfSettle, {
     totalAssets: totalAssets,
     totalSupply: totalSupply,
@@ -334,32 +360,21 @@ function computeAssetsDepositedIfSettle({
 /**
  * Computes the shares redeemed if settle.
  * We do not take into assets available because we are optimistic.
- * @param settleDeposit - Whether the curator wants to settle the deposits
- * @param canSettle - Whether the curator can settle the valuation
- * @param pendingSettlement - The pending settlement shares
- * @param pendingSiloBalances - The balance of the silo in shares
+ * @param sharesRedeemedIfSettle - The shares the settlement redeems, 0 when it settles no redemptions
  * @param totalAssets - The total assets of the vault before the deposits and redemptions.
  * @param totalSupply - The total supply of the vault before the deposits and redemptions after the fees.
  * @param decimalsOffset - The decimals offset of the vault
  * @returns The shares redeemed if settle, optimistically
  */
 function computeSharesRedeemsIfSettle({
-  canSettle,
-  pendingSettlement,
-  pendingSiloBalances,
+  sharesRedeemedIfSettle,
   totalAssets,
   totalSupply,
   decimalsOffset,
   exitRate,
   protocolRate,
 }: {
-  canSettle: boolean;
-  pendingSettlement: {
-    shares: bigint;
-  };
-  pendingSiloBalances: {
-    shares: bigint;
-  };
+  sharesRedeemedIfSettle: bigint;
   totalAssets: bigint;
   totalSupply: bigint;
   decimalsOffset: number;
@@ -373,13 +388,6 @@ function computeSharesRedeemsIfSettle({
     protocol: { inShares: bigint; inAssets: bigint };
   };
 } {
-  let sharesRedeemedIfSettle = pendingSiloBalances.shares;
-  if (canSettle) {
-    // A valuation has been proposed, if we settle now we will settle the next settle redeem value
-    // and not the pending silo shares
-    sharesRedeemedIfSettle = pendingSettlement.shares;
-  }
-
   // Deduct exit fee from shares before converting to assets, matching the contract's
   // settleRedeem logic in ERC7540Lib.sol
   const exitFeeShares = MathLib.mulDivUp(sharesRedeemedIfSettle, BigInt(exitRate), VaultUtils.BPS);

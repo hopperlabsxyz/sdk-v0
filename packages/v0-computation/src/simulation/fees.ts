@@ -178,16 +178,16 @@ export function simulateManagementFees(
     simulationTimestamp?: bigint;
   }): bigint {
   if (managementRate === 0) return 0n;
-  if (version === Version.v0_6_0) {
-    // v0.6.0 uses the average of the total assets of the vault and the proposed total assets
-    // we can safely edit proposedTotalAssets because it is not a reference but a value
-    proposedTotalAssets = (totalAssets + proposedTotalAssets) / 2n;
-  }
+  const isV1 = version === Version.v1_0_0;
+  // from v0.6.0 the fee is taken on the average of the current and the proposed total assets
+  const feeBase = isV1 || version === Version.v0_6_0 ? (totalAssets + proposedTotalAssets) / 2n : proposedTotalAssets;
   const nowUnix = simulationTimestamp ?? BigInt(Math.trunc(Date.now() / 1000));
   const timeElapsed = nowUnix - BigInt(lastFeeTime);
   const annualRate = BigInt(managementRate);
-  const annualFee = MathLib.mulDivUp(proposedTotalAssets, annualRate, VaultUtils.BPS);
-  return MathLib.mulDivUp(annualFee, timeElapsed, BigInt(SECONDS_PER_YEAR));
+  const annualFee = MathLib.mulDivUp(feeBase, annualRate, VaultUtils.BPS);
+  const fee = MathLib.mulDivUp(annualFee, timeElapsed, BigInt(SECONDS_PER_YEAR));
+  // v1.0.0 caps the fee at what the vault holds, so a near-total loss no longer reverts
+  return isV1 ? MathLib.min(fee, proposedTotalAssets) : fee;
 }
 
 /**
