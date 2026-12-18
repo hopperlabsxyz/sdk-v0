@@ -179,8 +179,9 @@ export function simulateManagementFees(
   }): bigint {
   if (managementRate === 0) return 0n;
   const isV1 = version === Version.v1_0_0;
+  const isV060 = version === Version.v0_6_0;
   // from v0.6.0 the fee is taken on the average of the current and the proposed total assets
-  const feeBase = isV1 || version === Version.v0_6_0 ? (totalAssets + proposedTotalAssets) / 2n : proposedTotalAssets;
+  const feeBase = isV1 || isV060 ? (totalAssets + proposedTotalAssets) / 2n : proposedTotalAssets;
   const nowUnix = simulationTimestamp ?? BigInt(Math.trunc(Date.now() / 1000));
   const timeElapsed = nowUnix - BigInt(lastFeeTime);
   const annualRate = BigInt(managementRate);
