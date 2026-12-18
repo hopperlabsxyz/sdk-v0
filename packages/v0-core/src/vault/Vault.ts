@@ -5,6 +5,7 @@ import {
   vaultAbi_v0_5_0,
   vaultAbi_v0_5_1,
   vaultAbi_v0_6_0,
+  vaultAbi_v1_0_0,
 } from "../constants/abis";
 import { type RoundingDirection } from "../math";
 import { type IToken, Token } from "../token/Token";
@@ -12,6 +13,7 @@ import { type Address, type BigIntish } from "../types";
 import { VaultUtils } from "./VaultUtils";
 
 export enum Version {
+  v1_0_0 = "v1.0.0",
   v0_6_0 = "v0.6.0",
   v0_5_1 = "v0.5.1",
   v0_5_0 = "v0.5.0",
@@ -21,7 +23,7 @@ export enum Version {
   v0_1_0 = "v0.1.0",
 }
 
-export const LATEST_VERSION = Version.v0_6_0;
+export const LATEST_VERSION = Version.v1_0_0;
 
 export type VersionOrLatest = Version | "latest";
 
@@ -31,6 +33,7 @@ export function resolveVersion(version: VersionOrLatest): Version {
 
 export function isValidVersion(version: string): version is Version {
   switch (version) {
+    case Version.v1_0_0:
     case Version.v0_6_0:
     case Version.v0_5_1:
     case Version.v0_5_0:
@@ -53,6 +56,33 @@ export enum State {
 export enum AccessMode {
   Blacklist = 0,
   Whitelist = 1,
+}
+
+/** Who can receive shares in a transfer — mirrors `TransferMode` in `primitives/Enums.sol`. */
+export enum TransferMode {
+  Unrestricted = 0,
+  AllowedOnly = 1,
+  Disabled = 2,
+}
+
+/** What a v1.0.0 `settle` call settles — mirrors `SettleMode` in `primitives/Enums.sol`. */
+export enum SettleMode {
+  None = 0,
+  Deposit = 1,
+  Redeem = 2,
+  Both = 3,
+}
+
+/** A standby deposit request to include in a settlement, in assets. */
+export interface DepositPick {
+  controller: Address;
+  assets: bigint;
+}
+
+/** A standby redeem request to include in a settlement, in shares. */
+export interface RedeemPick {
+  controller: Address;
+  shares: bigint;
 }
 
 export enum FeeType {
@@ -516,6 +546,8 @@ export class Vault extends Token implements IVault {
 
   public getAbi() {
     switch (this.version) {
+      case Version.v1_0_0:
+        return vaultAbi_v1_0_0;
       case Version.v0_6_0:
         return vaultAbi_v0_6_0;
       case Version.v0_5_1:

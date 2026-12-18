@@ -2,7 +2,7 @@ import { test, describe, expect } from "bun:test";
 import { Vault } from "../src/Vault";
 import { AccessMode } from "../src/Vault";
 import { VaultUtils } from "@lagoon-protocol/v0-core";
-import { addresses, ChainId, Version, EncodingUtils, factoryAbi_v3, vaultAbi_v0_6_0, vaultAbi_v0_5_1, type InitStruct, type InitStruct_v0_6_0 } from "@lagoon-protocol/v0-core";
+import { addresses, ChainId, Version, EncodingUtils, factoryAbi_v3, vaultAbi_v0_6_0, vaultAbi_v0_5_1, vaultAbi_v1_0_0, isValidVersion, resolveVersion, SettleMode, type InitStruct, type InitStruct_v0_6_0 } from "@lagoon-protocol/v0-core";
 import { AsyncOnlyActivated } from "../src/events/vault";
 import type { ILog } from "../src/events/Log";
 import { decodeAbiParameters, decodeFunctionData, encodeFunctionData, parseAbiParameter, type Hex } from "viem";
@@ -515,6 +515,49 @@ describe("vault/Vault v0.6.0", () => {
     expect(typedCalldata.slice(0, 10)).not.toBe(bytesCalldata.slice(0, 10));
   })
 });
+
+describe("vault/Vault v1.0.0", () => {
+  const vault = new Vault({ ...v060Vault, version: Version.v1_0_0 });
+  const names = (type: string) =>
+    vaultAbi_v1_0_0.flatMap((item) => (item.type === type && "name" in item ? [item.name as string] : []));
+
+  test("v1.0.0 is a valid version and the latest", () => {
+    expect(isValidVersion("v1.0.0")).toBe(true);
+    expect(resolveVersion("latest")).toBe(Version.v1_0_0);
+    expect(vault.getAbi().length).toBe(vaultAbi_v1_0_0.length);
+  })
+
+  test("the ABI has settle with picks and no settleDeposit / settleRedeem", () => {
+    expect(names("function")).not.toContain("settleDeposit");
+    expect(names("function")).not.toContain("settleRedeem");
+    const controller = "0x874dF329f383E54651eBb1477d6c6272905332EA";
+    const data = encodeFunctionData({
+      abi: vaultAbi_v1_0_0,
+      functionName: "settle",
+      args: [100n, SettleMode.Both, [{ controller, assets: 1n }], [{ controller, shares: 2n }]],
+    });
+    expect(decodeFunctionData({ abi: vaultAbi_v1_0_0, data }).args).toEqual(
+      [100n, SettleMode.Both, [{ controller, assets: 1n }], [{ controller, shares: 2n }]]
+    );
+  })
+
+  // These are emitted or reverted by the linked libraries, so the vault's own compiled ABI lacks them.
+  test("the ABI has the events and errors of the linked libraries", () => {
+    expect(names("event")).toEqual(expect.arrayContaining([
+      "TotalAssetsProposedWithReference", "RequestsFrozen",
+      "RedeemCherryPickModeUpdated", "StandbyRedeemRequest", "RedeemRequestPicked", "StandbySharesPicked",
+      "DepositCherryPickModeUpdated", "StandbyDepositRequest", "DepositRequestPicked", "StandbyAssetsPicked",
+      "MinDepositUpdated", "TransferModeUpdated", "LiquidityAccountUpdated", "LiquidityBufferUpdated",
+      "PositionUnwound", "SubAccountOwnerRegistered", "SyncRedeemTotalAssets",
+      "SettleDeposit", "SettleRedeem", "FeeTaken", "PreMint",
+    ]));
+    expect(names("event").length).toBe(65);
+    expect(names("error")).toEqual(expect.arrayContaining([
+      "InsufficientSafeAssets", "LossExceedsTotalAssets", "PicksNotSorted", "PickExceedsStandby", "TransfersDisabled",
+    ]));
+    expect(names("error").length).toBe(72);
+  })
+})
 
 describe("events/AsyncOnlyActivated", () => {
   const logArgs: ILog = {
