@@ -3,7 +3,6 @@ import {
   FeesExceedTotalAssetsError,
   InsufficientSafeAssetsError,
   LossExceedsTotalAssetsError,
-  PicksNotAllowedError,
   simulate,
 } from "../src/simulation";
 import { SECONDS_PER_YEAR } from "../src/constants";
@@ -332,7 +331,7 @@ test("picks join the batch, standby amounts that are not picked stay out", () =>
 
 test("with a pending proposal, picks add to the frozen batch", () => {
   const result = simulate(
-    { ...v1Vault, isTotalAssetsProposedWithReference: true },
+    { ...v1Vault, pendingReferencedProposal: { referenceTotalAssets: 0n, newTotalAssets: 0n } },
     v1Input({
       pendingSiloBalances: { assets: 40_000_000n, shares: 0n },
       pendingSettlement: { assets: 5_000_000n, shares: 0n },
@@ -342,10 +341,4 @@ test("with a pending proposal, picks add to the frozen batch", () => {
     })
   );
   expect(result.totalAssets).toBe(125_000_000n);
-});
-
-test("picks for a side the mode does not settle are refused", () => {
-  const depositPicks = [{ controller: alice, assets: 1n }] as const;
-  expect(() => simulate(v1Vault, v1Input({ settleMode: SettleMode.Redeem, depositPicks: [...depositPicks] }))).toThrow(PicksNotAllowedError);
-  expect(() => simulate(v1Vault, v1Input({ settleMode: SettleMode.None, redeemPicks: [{ controller: alice, shares: 1n }] }))).toThrow(PicksNotAllowedError);
 });

@@ -12,6 +12,8 @@ import { type IToken, Token } from "../token/Token";
 import { type Address, type BigIntish } from "../types";
 import { VaultUtils } from "./VaultUtils";
 
+const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000" as Address;
+
 export enum Version {
   v1_0_0 = "v1.0.0",
   v0_6_0 = "v0.6.0",
@@ -83,6 +85,12 @@ export interface DepositPick {
 export interface RedeemPick {
   controller: Address;
   shares: bigint;
+}
+
+/** A valuation proposed against a reference, waiting to be settled (v1.0.0). */
+export interface ReferencedProposal {
+  referenceTotalAssets: bigint;
+  newTotalAssets: bigint;
 }
 
 export enum FeeType {
@@ -199,6 +207,15 @@ export interface IVault extends IToken {
   guardrailsLowerRate?: bigint;
   externalSanctionsList?: Address;
   allowHighWaterMarkReset?: boolean;
+  minDeposit?: bigint;
+  standbyAssets?: bigint;
+  standbyShares?: bigint;
+  depositCherryPick?: boolean;
+  redeemCherryPick?: boolean;
+  pendingReferencedProposal?: ReferencedProposal | null;
+  transferMode?: TransferMode;
+  liquidityBuffer?: Address;
+  liquidityAccount?: Address;
 }
 
 export class Vault extends Token implements IVault {
@@ -413,6 +430,35 @@ export class Vault extends Token implements IVault {
   /** Whether the safe can reset the high water mark to current price per share */
   public readonly allowHighWaterMarkReset: boolean;
 
+  /// v1.0.0 storage ///
+
+  /** The smallest deposit accepted, in assets */
+  public readonly minDeposit: bigint;
+
+  /** The assets of the deposit requests waiting in standby */
+  public readonly standbyAssets: bigint;
+
+  /** The shares of the redeem requests waiting in standby */
+  public readonly standbyShares: bigint;
+
+  /** Whether new deposit requests go to standby, to be picked at settlement */
+  public readonly depositCherryPick: boolean;
+
+  /** Whether new redeem requests go to standby, to be picked at settlement */
+  public readonly redeemCherryPick: boolean;
+
+  /** The referenced proposal waiting to be settled, null when none is */
+  public readonly pendingReferencedProposal: ReferencedProposal | null;
+
+  /** Who can receive shares in a transfer */
+  public readonly transferMode: TransferMode;
+
+  /** The ERC4626 vault sync redeems pull liquidity from, the zero address when disabled */
+  public readonly liquidityBuffer: Address;
+
+  /** The account sync redeems are paid from: the safe unless another one is set */
+  public readonly liquidityAccount: Address;
+
   /// Bytecoded ///
   public readonly version: VersionOrLatest;
 
@@ -463,6 +509,15 @@ export class Vault extends Token implements IVault {
     guardrailsLowerRate,
     externalSanctionsList,
     allowHighWaterMarkReset,
+    minDeposit,
+    standbyAssets,
+    standbyShares,
+    depositCherryPick,
+    redeemCherryPick,
+    pendingReferencedProposal,
+    transferMode,
+    liquidityBuffer,
+    liquidityAccount,
     ...config
   }: IVault) {
     super({ ...config, decimals: 18 });
@@ -511,6 +566,16 @@ export class Vault extends Token implements IVault {
     this.guardrailsLowerRate = guardrailsLowerRate ?? 0n;
     this.externalSanctionsList = externalSanctionsList ?? ("0x0000000000000000000000000000000000000000" as Address);
     this.allowHighWaterMarkReset = allowHighWaterMarkReset ?? false;
+    this.minDeposit = minDeposit ?? 0n;
+    this.standbyAssets = standbyAssets ?? 0n;
+    this.standbyShares = standbyShares ?? 0n;
+    this.depositCherryPick = depositCherryPick ?? false;
+    this.redeemCherryPick = redeemCherryPick ?? false;
+    this.pendingReferencedProposal = pendingReferencedProposal ?? null;
+    this.transferMode = transferMode ?? TransferMode.Unrestricted;
+    this.liquidityBuffer = liquidityBuffer ?? ZERO_ADDRESS;
+    // The zero address in storage means the default: the safe
+    this.liquidityAccount = liquidityAccount && liquidityAccount !== ZERO_ADDRESS ? liquidityAccount : safe;
   }
 
   public convertToAssets(

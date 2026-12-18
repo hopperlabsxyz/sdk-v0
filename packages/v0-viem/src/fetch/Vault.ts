@@ -7,6 +7,7 @@ import {
   Version,
   feeRegistryAbi_v2,
   type AccessMode,
+  type TransferMode,
   type Guardrails,
   type Rates,
 } from "@lagoon-protocol/v0-core";
@@ -97,7 +98,7 @@ export async function fetchVault(
       fetchUpcomingFeeRates({ address }, client, parameters),
     ]);
     if (vaultResponse.data) {
-      const [securityCouncil, superOperator, safeLocked, superOperatorLocked, maxCap, isSyncRedeemAllowed, isAsyncOnly, accessMode, guardrails, guardrailsActivated, externalSanctionsList, allowHighWaterMarkReset] = await Promise.all([
+      const [securityCouncil, superOperator, safeLocked, superOperatorLocked, maxCap, isSyncRedeemAllowed, isAsyncOnly, accessMode, guardrails, guardrailsActivated, externalSanctionsList, allowHighWaterMarkReset, v100State] = await Promise.all([
         fetchSecurityCouncil({ address }, client, parameters),
         fetchSuperOperator({ address }, client, parameters),
         fetchSafeLocked({ address }, client, parameters),
@@ -110,6 +111,7 @@ export async function fetchVault(
         fetchGuardrailsActivated({ address }, client, parameters),
         fetchExternalSanctionsList({ address }, client, parameters),
         fetchAllowHighWaterMarkReset({ address }, client, parameters),
+        fetchV100State({ address }, client, parameters),
       ]);
       return new Vault({
         address,
@@ -129,6 +131,7 @@ export async function fetchVault(
         guardrailsLowerRate: guardrails.lowerRate,
         externalSanctionsList,
         allowHighWaterMarkReset,
+        ...v100State,
         ...decodeFunctionResult({
           abi: GetVault.abi,
           functionName: "query",
@@ -181,6 +184,7 @@ export async function fetchVault(
       guardrailsActivated,
       externalSanctionsList,
       allowHighWaterMarkReset,
+      v100State,
     ] = await Promise.all([
       fetchName({ address }, client, parameters),
       fetchSymbol({ address }, client, parameters),
@@ -230,6 +234,7 @@ export async function fetchVault(
       fetchGuardrailsActivated({ address }, client, parameters),
       fetchExternalSanctionsList({ address }, client, parameters),
       fetchAllowHighWaterMarkReset({ address }, client, parameters),
+      fetchV100State({ address }, client, parameters),
     ]);
     return new Vault({
       address,
@@ -275,6 +280,7 @@ export async function fetchVault(
       guardrailsLowerRate: guardrails.lowerRate,
       externalSanctionsList,
       allowHighWaterMarkReset,
+      ...v100State,
     });
   }
 }
@@ -356,8 +362,8 @@ export async function fetchSettleData(
 export const STANDBY_DEPOSIT_ID = 2 ** 40 - 1;
 export const STANDBY_REDEEM_ID = 2 ** 40 - 2;
 
-/** Reads one slot of the ERC7540 storage as a number. Slots a version does not use read as 0. */
-async function readERC7540Slot(address: Address, slot: Hex, client: Client, parameters: FetchParameters) {
+/** Reads one storage slot as a number. Slots a version does not use read as 0. */
+async function readSlot(address: Address, slot: Hex, client: Client, parameters: FetchParameters) {
   const data = await getStorageAt(client, { slot, address, ...parameters });
   if (!data) throw new StorageFetchError(slot);
   return hexToBigInt(data);
@@ -370,8 +376,8 @@ export async function fetchStandbyPools(
   parameters: FetchParameters = {}
 ) {
   const [assets, shares] = await Promise.all([
-    readERC7540Slot(address, getStorageSlot(EncodingUtils.ERC7540_STORAGE_LOCATION, 14), client, parameters),
-    readERC7540Slot(address, getStorageSlot(EncodingUtils.ERC7540_STORAGE_LOCATION, 15), client, parameters),
+    readSlot(address, getStorageSlot(EncodingUtils.ERC7540_STORAGE_LOCATION, 14), client, parameters),
+    readSlot(address, getStorageSlot(EncodingUtils.ERC7540_STORAGE_LOCATION, 15), client, parameters),
   ]);
   return { assets, shares };
 }
@@ -383,13 +389,47 @@ export async function fetchReferencedProposal(
   parameters: FetchParameters = {}
 ) {
   const [flags, referenceTotalAssets, newTotalAssets] = await Promise.all([
-    readERC7540Slot(address, getStorageSlot(EncodingUtils.ERC7540_STORAGE_LOCATION, 12), client, parameters),
-    readERC7540Slot(address, getStorageSlot(EncodingUtils.ERC7540_STORAGE_LOCATION, 19), client, parameters),
-    readERC7540Slot(address, getStorageSlot(EncodingUtils.ERC7540_STORAGE_LOCATION, 20), client, parameters),
+    readSlot(address, getStorageSlot(EncodingUtils.ERC7540_STORAGE_LOCATION, 12), client, parameters),
+    readSlot(address, getStorageSlot(EncodingUtils.ERC7540_STORAGE_LOCATION, 19), client, parameters),
+    readSlot(address, getStorageSlot(EncodingUtils.ERC7540_STORAGE_LOCATION, 20), client, parameters),
   ]);
   // isTotalAssetsProposedWithReference is byte 2 of slot 12; the two values are stale when it is false
   if (((flags >> 16n) & 1n) === 0n) return null;
   return { referenceTotalAssets, newTotalAssets };
+}
+
+/** Gets the state added in v1.0.0, as the `Vault` fields. Reads as the defaults on older vaults. */
+export async function fetchV100State(
+  { address }: { address: Address },
+  client: Client,
+  parameters: FetchParameters = {}
+) {
+  const erc7540 = (index: number) =>
+    readSlot(address, getStorageSlot(EncodingUtils.ERC7540_STORAGE_LOCATION, index), client, parameters);
+  const [flags, minDeposit, standby, pendingReferencedProposal, sanctionsAndTransferMode, liquidityBuffer, liquidityAccount] =
+    await Promise.all([
+      erc7540(12),
+      erc7540(13),
+      fetchStandbyPools({ address }, client, parameters),
+      fetchReferencedProposal({ address }, client, parameters),
+      readSlot(address, getStorageSlot(EncodingUtils.WHITELISTABLE_STORAGE_LOCATION, 3), client, parameters),
+      readSlot(address, getStorageSlot(EncodingUtils.UNWIND_STORAGE_LOCATION, 0), client, parameters),
+      readSlot(address, getStorageSlot(EncodingUtils.UNWIND_STORAGE_LOCATION, 1), client, parameters),
+    ]);
+  const toAddress = (value: bigint) => getAddress(numberToHex(value, { size: 20 }));
+  return {
+    minDeposit,
+    standbyAssets: standby.assets,
+    standbyShares: standby.shares,
+    // slot 12 packs depositCherryPick at byte 3 and redeemCherryPick at byte 4
+    depositCherryPick: ((flags >> 24n) & 1n) === 1n,
+    redeemCherryPick: ((flags >> 32n) & 1n) === 1n,
+    pendingReferencedProposal,
+    // transferMode is packed after the 20-byte sanctions list address
+    transferMode: Number((sanctionsAndTransferMode >> 160n) & 0xffn) as TransferMode,
+    liquidityBuffer: toAddress(liquidityBuffer),
+    liquidityAccount: toAddress(liquidityAccount),
+  };
 }
 
 /** Gets the epochs at which a controller's standby requests were opened (v1.0.0). */
@@ -402,8 +442,8 @@ export async function fetchStandbyEpochIds(
   const slotOf = (index: number) =>
     getMappingSlot(getStorageSlot(EncodingUtils.ERC7540_STORAGE_LOCATION, index), pad(userAddress));
   const [depositEpochId, redeemEpochId] = await Promise.all([
-    readERC7540Slot(address, slotOf(16), client, parameters),
-    readERC7540Slot(address, slotOf(17), client, parameters),
+    readSlot(address, slotOf(16), client, parameters),
+    readSlot(address, slotOf(17), client, parameters),
   ]);
   return { depositEpochId: Number(depositEpochId), redeemEpochId: Number(redeemEpochId) };
 }

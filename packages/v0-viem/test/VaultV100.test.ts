@@ -1,5 +1,6 @@
 import { describe, expect } from "vitest";
-import type { Address } from "viem";
+import { zeroAddress, type Address } from "viem";
+import { TransferMode, Version } from "@lagoon-protocol/v0-core";
 import { testArbitrumV100 as test } from "./setup";
 import {
   fetchEpochAndSettleIds,
@@ -8,6 +9,8 @@ import {
   fetchReferencedProposal,
   fetchStandbyPools,
   fetchUser,
+  fetchV100State,
+  fetchVault,
   STANDBY_DEPOSIT_ID,
   STANDBY_REDEEM_ID,
 } from "../src/fetch";
@@ -19,6 +22,7 @@ const sender: Address = "0xb03EdA433d5bB1ef76b63087D4042A92C02822bD"; // regular
 const alice: Address = "0xb03eda433d5bb1ef76b63087d4042a92c02822bc"; // standby requests before the proposals
 const bob: Address = "0xb03eda433d5bb1ef76b63087d4042a92c02822bf"; // standby request after the first proposal
 
+const DEPOSIT_CHERRY_PICK_ON = 534_442_473n;
 const STANDBY_DEPOSIT = 534_442_476n; // regular deposit of 4, standby deposit of 3, nothing proposed
 const PROPOSE_WITH_REFERENCE = 534_442_482n;
 const STANDBY_DEPOSIT_AFTER_PROPOSAL = 534_442_486n; // standby deposit of 2
@@ -27,6 +31,8 @@ const SETTLE_DEPOSIT_WITH_PICK = 534_442_497n; // picks the standby deposit of 3
 const STANDBY_REDEEM = 534_442_528n; // regular and standby redeem of 1.75 each, nothing proposed
 const PROPOSE_FOR_REDEEM = 534_442_537n;
 const SETTLE_REDEEM_WITH_PARTIAL_PICK = 534_442_542n; // picks half of the standby redeem
+
+const LIQUIDITY_ACCOUNT_SET = 534_442_552n; // set to bob, reset to the default right after
 
 const UNIT = 10n ** 12n;
 const TIMEOUT = 60_000; // each test reads past blocks through the fork
@@ -97,5 +103,25 @@ describe("v1.0.0 readers", () => {
 
     blockNumber = SETTLE_REDEEM_WITH_PARTIAL_PICK;
     expect((await fetchStandbyPools({ address: vault }, client, { blockNumber })).shares).toBe(quarter - quarter / 2n);
+  }, TIMEOUT);
+
+  test.sequential("fetchVault returns the v1.0.0 state", async ({ client }) => {
+    // the fork block, after the last step: minimum deposit of 1 wei, transfers to allowed accounts only
+    const v = await fetchVault(vault, client);
+    expect(v.version).toBe(Version.v1_0_0);
+    expect(v.minDeposit).toBe(1n);
+    expect(v.transferMode).toBe(TransferMode.AllowedOnly);
+    expect(v.standbyAssets).toBe(2n * UNIT);
+    expect(v.standbyShares).toBe((7n * UNIT) / 4n - (7n * UNIT) / 8n);
+    expect(v.depositCherryPick).toBe(false);
+    expect(v.redeemCherryPick).toBe(false);
+    expect(v.pendingReferencedProposal).toBeNull();
+    expect(v.liquidityBuffer).toBe(zeroAddress);
+    expect(v.liquidityAccount).toBe(sender);
+
+    expect((await fetchV100State({ address: vault }, client, { blockNumber: DEPOSIT_CHERRY_PICK_ON })).depositCherryPick).toBe(true);
+    expect((await fetchV100State({ address: vault }, client, { blockNumber: PROPOSE_WITH_REFERENCE })).pendingReferencedProposal).not.toBeNull();
+    const withAccount = await fetchV100State({ address: vault }, client, { blockNumber: LIQUIDITY_ACCOUNT_SET });
+    expect(withAccount.liquidityAccount.toLowerCase()).toBe(bob);
   }, TIMEOUT);
 });

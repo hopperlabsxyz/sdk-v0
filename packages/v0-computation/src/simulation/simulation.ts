@@ -1,5 +1,5 @@
 import { MathLib, resolveVersion, SettleMode, Version } from "@lagoon-protocol/v0-core";
-import type { VersionOrLatest } from "@lagoon-protocol/v0-core";
+import type { ReferencedProposal, VersionOrLatest } from "@lagoon-protocol/v0-core";
 import { VaultUtils } from "@lagoon-protocol/v0-core";
 import { computeTotalAssetsAtHighWaterMark } from "../totalAssetsAtHighWaterMark";
 import type { SimulationInput, SimulationResult } from "../types";
@@ -19,14 +19,6 @@ export class InsufficientSafeAssetsError extends Error {
   constructor(readonly assetsToUnwind: bigint) {
     super(`The Safe is missing ${assetsToUnwind} assets to fund the redemptions: the settlement would revert.`);
     this.name = "InsufficientSafeAssetsError";
-  }
-}
-
-/** Thrown when picks are given for a side the settle mode does not settle. */
-export class PicksNotAllowedError extends Error {
-  constructor() {
-    super("Picks were given for a side the settle mode does not settle: the settlement would revert.");
-    this.name = "PicksNotAllowedError";
   }
 }
 
@@ -56,7 +48,7 @@ export function simulate(
     feeRates: { managementRate: number; performanceRate: number; entryRate: number; exitRate: number };
     protocolRate: bigint;
     version: VersionOrLatest;
-    isTotalAssetsProposedWithReference?: boolean;
+    pendingReferencedProposal?: ReferencedProposal | null;
   },
   input: SimulationInput
 ): SimulationResult {
@@ -69,9 +61,6 @@ export function simulate(
   const settlesRedeems = mode === SettleMode.Redeem || mode === SettleMode.Both;
   const depositPicks = input.depositPicks ?? [];
   const redeemPicks = input.redeemPicks ?? [];
-  if ((!settlesDeposits && depositPicks.length != 0) || (!settlesRedeems && redeemPicks.length != 0)) {
-    throw new PicksNotAllowedError();
-  }
 
   const decimalsOffset = vault.decimals - vault.underlyingDecimals;
   const oneShare = 10n ** BigInt(vault.decimals);
@@ -96,7 +85,7 @@ export function simulate(
 
   // A proposal is pending, so the batch to settle is frozen. Otherwise the next proposal freezes
   // everything in the silo but the standby pools.
-  const canSettle = vault.newTotalAssets != MathLib.MAX_UINT_256 || vault.isTotalAssetsProposedWithReference === true;
+  const canSettle = vault.newTotalAssets != MathLib.MAX_UINT_256 || vault.pendingReferencedProposal != null;
   const assetsToDeposit = settlesDeposits
     ? (canSettle ? input.pendingSettlement.assets : input.pendingSiloBalances.assets - (input.standby?.assets ?? 0n)) +
       depositPicks.reduce((sum, pick) => sum + pick.assets, 0n)
